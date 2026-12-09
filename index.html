@@ -183,5 +183,29 @@ vp.addEventListener('wheel',e=>{
   const r=vp.getBoundingClientRect(),cx=e.clientX-r.left,cy=e.clientY-r.top;
   tx=cx-(cx-tx)*next/old;ty=cy-(cy-ty)*next/old;scale=next;applyTransform();
 },{passive:false});
+// Výběr rozložení Mobil / PC a tablet
+function showViewChooser(){
+  $('modeOverlay').hidden = false;
+}
+function setViewMode(view){
+  document.body.classList.remove('view-mobile','view-desktop');
+  document.body.classList.add(view === 'mobile' ? 'view-mobile' : 'view-desktop');
+  try{localStorage.setItem('euroViewMode',view)}catch(e){}
+  $('modeOverlay').hidden = true;
+  // Po změně rozložení znovu přepočítej mapu a její transformaci
+  requestAnimationFrame(()=>applyTransform());
+}
+$('changeView').onclick = showViewChooser;
+$('chooseMobile').onclick = ()=>setViewMode('mobile');
+$('chooseDesktop').onclick = ()=>setViewMode('desktop');
+
+let savedView = null;
+try{savedView = localStorage.getItem('euroViewMode')}catch(e){}
+if(savedView === 'mobile' || savedView === 'desktop'){
+  setViewMode(savedView);
+}else{
+  showViewChooser();
+}
+
 renderCats();renderList();renderPins();updateStats();
 </script></body></html>
