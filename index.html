@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <meta name="theme-color" content="#20252b">
 <title>Evropa – interaktivní zeměpis</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+
 <style>
 :root{--ink:#20252b;--muted:#69727b;--line:#cbd0d4;--paper:#f2f3f3;--blue:#258cc4;--green:#327b55;--header:#20252b}
 *{box-sizing:border-box}
@@ -83,7 +83,7 @@ header{height:76px;background:var(--header);color:#f5f5f3;display:flex;align-ite
  .header-stat{display:none}
 }
 </style>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
 </head>
 <body>
 <header>
@@ -95,7 +95,7 @@ header{height:76px;background:var(--header);color:#f5f5f3;display:flex;align-ite
  <section class="panel map-panel">
   <div class="toolbar"><button id="zoomOut">−</button><button id="zoomIn">+</button><button id="resetView">Vycentrovat mapu</button><span id="heading">Učení podle kategorií</span></div>
   <div class="mapviewport" id="mapviewport">
-   <div id="leafletMap" role="application" aria-label="Interaktivní mapa světa"></div>
+   <div id="leafletMap" role="application" aria-label="Interaktivní mapa světa"></div><div id="mapLoadNotice" hidden style="position:absolute;z-index:500;left:50%;top:12px;transform:translateX(-50%);background:#252b31eF;color:#fff;padding:8px 12px;border-radius:8px;font-size:12px;max-width:90%;text-align:center;pointer-events:none">Mapové podklady se nepodařilo načíst. Zkontroluj připojení k internetu a obnov stránku.</div>
   </div>
  </section>
  <aside class="panel side">
@@ -132,8 +132,9 @@ function save(){try{localStorage.setItem('euroDoneOffline',JSON.stringify([...do
 let map=null, pinLayers=new Map();
 function initMap(){
  map=L.map('leafletMap',{zoomControl:false,worldCopyJump:true,preferCanvas:true,zoomSnap:.25,zoomDelta:.5,minZoom:2,maxZoom:17,scrollWheelZoom:true,touchZoom:true,dragging:true,inertia:true,inertiaDeceleration:2500,inertiaMaxSpeed:1500,zoomAnimation:true,fadeAnimation:true,markerZoomAnimation:true,bounceAtZoomLimits:false,tap:false}).setView([22,12],2.5);
- L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:20,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>'}).addTo(map);
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{minZoom:0,maxZoom:19,maxNativeZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',crossOrigin:true,updateWhenIdle:true,keepBuffer:3}).addTo(map);
  map.on('zoomend',updatePinSizes);
+ const tileLayer=map.eachLayer(layer=>{if(layer instanceof L.TileLayer){layer.on('tileerror',()=>{const note=document.getElementById('mapLoadNotice');if(note)note.hidden=false;});layer.on('tileload',()=>{const note=document.getElementById('mapLoadNotice');if(note)note.hidden=true;});}});
  map.on('click',e=>{if(mode!=='learn')answerAtLatLng(e.latlng)});
  setTimeout(()=>map.invalidateSize(),80);
 }
@@ -233,7 +234,37 @@ function answerAtLatLng(latlng){
  else{wrong++;errors.add(current.id);$('feedback').textContent='To není správná poloha. Zkus to znovu.';$('feedback').style.color='#bd3946';save()}
  updateStats();
 }
-initMap();
-renderCats();renderPins();updateStats();
+function loadLeafletCss(){
+ return new Promise((resolve,reject)=>{
+  const urls=['https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css','https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'];
+  let i=0;
+  const next=()=>{
+   if(i>=urls.length){reject(new Error('Nepodařilo se načíst styly mapy.'));return;}
+   const link=document.createElement('link');link.rel='stylesheet';link.href=urls[i++];
+   link.onload=()=>resolve();link.onerror=()=>{link.remove();next();};document.head.appendChild(link);
+  };next();
+ });
+}
+function loadLeafletJs(){
+ return new Promise((resolve,reject)=>{
+  const urls=['https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js','https://unpkg.com/leaflet@1.9.4/dist/leaflet.js','https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js'];
+  let i=0;
+  const next=()=>{
+   if(window.L){resolve();return;}
+   if(i>=urls.length){reject(new Error('Knihovnu mapy se nepodařilo načíst.'));return;}
+   const script=document.createElement('script');script.src=urls[i++];script.async=true;
+   script.onload=()=>window.L?resolve():next();script.onerror=()=>{script.remove();next();};document.head.appendChild(script);
+  };next();
+ });
+}
+window.addEventListener('error',e=>{if(!window.L)showMapError(e.error||new Error(e.message));});
+function showMapError(err){
+ const note=document.getElementById('mapLoadNotice');
+ if(note){note.hidden=false;note.textContent='Mapa se nepodařila spustit ('+(err&&err.message?err.message:'neznámá chyba')+'). Zkontroluj připojení a povolení načítání externích zdrojů.';note.style.pointerEvents='auto';}
+}
+Promise.all([loadLeafletCss(),loadLeafletJs()]).then(()=>{
+ initMap();renderCats();renderPins();updateStats();
+ setTimeout(()=>{if(map)map.invalidateSize(true);},250);
+}).catch(showMapError);
 </script>
 </body></html>
