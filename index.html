@@ -123,13 +123,13 @@ let done=new Set(),errors=new Set();
 try{done=new Set(JSON.parse(localStorage.getItem('euroDoneOffline')||'[]'));errors=new Set(JSON.parse(localStorage.getItem('euroErrorsOffline')||'[]'))}catch(e){}
 function save(){try{localStorage.setItem('euroDoneOffline',JSON.stringify([...done]));localStorage.setItem('euroErrorsOffline',JSON.stringify([...errors]))}catch(e){}}
 const stage=$('mapStage'), viewport=$('mapviewport'), tiles=$('tileLayer'), pins=$('pinLayer'), fallback=$('fallbackWorld');
-let zoom=1.65,centerX=.53,centerY=.42,drag=null,pointers=new Map(),pinNodes=new Map(),raf=0,tileErrorCount=0,tileLoadCount=0;
+let zoom=1.65,centerX=.53,centerY=.42,drag=null,pointers=new Map(),pinNodes=new Map(),tileCache=new Map(),raf=0,tileErrorCount=0,tileLoadCount=0;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 function mercY(lat){let r=clamp(lat,-85.05112878,85.05112878)*Math.PI/180;return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2}
 function invMercY(y){let n=Math.PI*(1-2*y);return 180/Math.PI*Math.atan(Math.sinh(n))}
 function worldSize(){return 256*Math.pow(2,zoom)}
 function view(){return {w:viewport.clientWidth,h:viewport.clientHeight}}
-function setCenterFromScreenPoint(px,py,oldSize,newSize){let v=view();let wx=centerX*oldSize+(px-v.w/2),wy=centerY*oldSize+(py-v.h/2);centerX=wx/newSize;centerY=wy/newSize;centerX=((centerX%1)+1)%1;centerY=clamp(centerY,0,1)}
+function setCenterFromScreenPoint(px,py,oldSize,newSize){let v=view();let ox=px-v.w/2,oy=py-v.h/2;let wx=centerX*oldSize+ox,wy=centerY*oldSize+oy;centerX=(wx-ox)/newSize;centerY=(wy-oy)/newSize;centerX=((centerX%1)+1)%1;centerY=clamp(centerY,0,1)}
 function showLoadError(msg){let n=$('mapLoadNotice');n.hidden=false;n.textContent=msg||'Detailní mapové dlaždice se nepodařilo načíst. Zobrazuje se vložená záložní mapa.';}
 function renderMap(){
  const v=view(),ws=worldSize(),cx=centerX*ws,cy=centerY*ws;
@@ -137,12 +137,23 @@ function renderMap(){
  const z=Math.floor(zoom),s=Math.pow(2,zoom-z),tilePx=256*s,base=256*Math.pow(2,z),ccx=centerX*base,ccy=centerY*base;
  const minX=Math.floor((ccx-v.w/(2*s))/256)-1,maxX=Math.floor((ccx+v.w/(2*s))/256)+1;
  const minY=Math.max(0,Math.floor((ccy-v.h/(2*s))/256)-1),maxY=Math.min(Math.pow(2,z)-1,Math.floor((ccy+v.h/(2*s))/256)+1);
- tiles.innerHTML='';
+ const wanted=new Set();
  for(let ty=minY;ty<=maxY;ty++)for(let tx=minX;tx<=maxX;tx++){
-  const wrapped=((tx%Math.pow(2,z))+Math.pow(2,z))%Math.pow(2,z);const im=document.createElement('img');im.className='map-tile';im.draggable=false;im.alt='';im.src=`https://tile.openstreetmap.org/${z}/${wrapped}/${ty}.png`;
-  im.style.width=tilePx+'px';im.style.height=tilePx+'px';im.style.left=(v.w/2+(tx*256-ccx)*s)+'px';im.style.top=(v.h/2+(ty*256-ccy)*s)+'px';
-  im.onload=()=>{tileLoadCount++;if(tileLoadCount>0)$('mapLoadNotice').hidden=true};im.onerror=()=>{tileErrorCount++;if(tileErrorCount>=Math.min(4,(maxX-minX+1)*(maxY-minY+1)))showLoadError('Online mapové podklady nejsou dostupné. Zobrazuje se vložená záložní mapa.');};tiles.appendChild(im);
+  const wrapped=((tx%Math.pow(2,z))+Math.pow(2,z))%Math.pow(2,z),key=`${z}/${wrapped}/${ty}`;wanted.add(key);
+  let im=tileCache.get(key);
+  if(!im){im=document.createElement('img');im.className='map-tile';im.draggable=false;im.alt='';im.decoding='async';im.src=`https://tile.openstreetmap.org/${key}.png`;
+   im.onload=()=>{tileLoadCount++;if(tileLoadCount>0)$('mapLoadNotice').hidden=true};
+   im.onerror=()=>{tileErrorCount++;if(tileErrorCount>=4)showLoadError('Online mapové podklady nejsou dostupné. Zobrazuje se vložená záložní mapa.');};
+   tileCache.set(key,im);
+  }
+  im.style.width=(tilePx+1)+'px';im.style.height=(tilePx+1)+'px';
+  im.style.left=(v.w/2+(tx*256-ccx)*s-.5)+'px';im.style.top=(v.h/2+(ty*256-ccy)*s-.5)+'px';
+  if(im.parentNode!==tiles)tiles.appendChild(im);
  }
+ // Keep already-loaded tiles mounted while they remain visible; only discard tiles outside the view.
+ for(const [key,im] of tileCache){if(!wanted.has(key)&&im.parentNode===tiles)tiles.removeChild(im)}
+ // Bound the cache so long panning sessions do not retain unlimited images.
+ if(tileCache.size>180){for(const [key,im] of tileCache){if(!wanted.has(key)){tileCache.delete(key);if(tileCache.size<=140)break}}}
  renderPins();
 }
 function color(d){return CAT_COLORS[d.cat]||'#52616c'}
