@@ -129,7 +129,9 @@ function mercY(lat){let r=clamp(lat,-85.05112878,85.05112878)*Math.PI/180;return
 function invMercY(y){let n=Math.PI*(1-2*y);return 180/Math.PI*Math.atan(Math.sinh(n))}
 function worldSize(){return 256*Math.pow(2,zoom)}
 function view(){return {w:viewport.clientWidth,h:viewport.clientHeight}}
-function setCenterFromScreenPoint(px,py,oldSize,newSize){const v=view();const ox=px-v.w/2,oy=py-v.h/2;const anchorX=centerX+ox/oldSize,anchorY=centerY+oy/oldSize;centerX=anchorX-ox/newSize;centerY=anchorY-oy/newSize;centerX=((centerX%1)+1)%1;centerY=clamp(centerY,0,1)}
+function worldPointAtScreen(px,py){const v=view(),ws=worldSize();return {x:centerX+(px-v.w/2)/ws,y:centerY+(py-v.h/2)/ws}}
+function keepWorldPointAtScreen(world,px,py,newZoom){zoom=clamp(newZoom,1,18);const ws=worldSize(),v=view();centerX=world.x-(px-v.w/2)/ws;centerY=world.y-(py-v.h/2)/ws;centerX=((centerX%1)+1)%1;centerY=clamp(centerY,0,1)}
+function setCenterFromScreenPoint(px,py,oldSize,newSize){const anchor=worldPointAtScreen(px,py);keepWorldPointAtScreen(anchor,px,py,Math.log2(newSize/256))}
 function showLoadError(msg){let n=$('mapLoadNotice');n.hidden=false;n.textContent=msg||'Detailní mapové dlaždice se nepodařilo načíst. Zobrazuje se vložená záložní mapa.';}
 function renderMap(){
  const v=view(),ws=worldSize(),cx=centerX*ws,cy=centerY*ws;
@@ -165,10 +167,10 @@ function renderPins(){
   let x=(d.lon+180)/360*ws;let dx=x-cx;if(dx>ws/2)dx-=ws;if(dx< -ws/2)dx+=ws;
   let y=mercY(d.lat)*ws,px=v.w/2+dx,py=v.h/2+(y-cy);
   if(px< -40||px>v.w+40||py< -40||py>v.h+40)return;
-  const el=document.createElement('button');el.className='map-pin'+(selected===d.id?' selected':'')+(done.has(d.id)?' done':'');el.textContent=d.id;el.title=d.name;el.style.width=size+'px';el.style.height=size+'px';el.style.fontSize=font+'px';el.style.background=color(d);el.style.left=px+'px';el.style.top=py+'px';el.addEventListener('pointerdown',e=>e.stopPropagation());el.addEventListener('click',e=>{e.stopPropagation();if(mode==='learn')select(d.id)});pins.appendChild(el);pinNodes.set(d.id,el);
+  const el=document.createElement('button');el.className='map-pin'+(selected===d.id?' selected':'')+(done.has(d.id)?' done':'');el.textContent=d.id;el.title=d.name;el.style.width=size+'px';el.style.height=size+'px';el.style.fontSize=font+'px';el.style.background=color(d);el.style.left=px+'px';el.style.top=py+'px';el.addEventListener('click',e=>{e.stopPropagation();if(mode==='learn')select(d.id)});pins.appendChild(el);pinNodes.set(d.id,el);
  });
 }
-function zoomAt(next,px,py){const old=worldSize();zoom=clamp(next,1,18);const nw=worldSize();setCenterFromScreenPoint(px,py,old,nw);renderMap()}
+function zoomAt(next,px,py){const anchor=worldPointAtScreen(px,py);keepWorldPointAtScreen(anchor,px,py,next);renderMap()}
 function animateTo(lat,lon,targetZoom){const start={x:centerX,y:centerY,z:zoom},end={x:(lon+180)/360,y:mercY(lat),z:clamp(targetZoom,1,18)},t0=performance.now(),dur=550;function frame(t){let p=clamp((t-t0)/dur,0,1),e=1-Math.pow(1-p,3);centerX=(start.x+(end.x-start.x)*e+1)%1;centerY=start.y+(end.y-start.y)*e;zoom=start.z+(end.z-start.z)*e;renderMap();if(p<1)raf=requestAnimationFrame(frame)}cancelAnimationFrame(raf);raf=requestAnimationFrame(frame)}
 function mapPoint(px,py){const v=view(),ws=worldSize();let x=(centerX*ws+px-v.w/2)/ws,y=(centerY*ws+py-v.h/2)/ws;x=((x%1)+1)%1;return {lat:invMercY(y),lon:x*360-180}}
 function mapClick(px,py){if(mode!=='learn')answerAtLatLng(mapPoint(px,py))}
@@ -181,12 +183,45 @@ function nextQuestion(){let p=pool();if(!p.length){$('question').textContent=mod
 function updateStats(){$('score').textContent=score;$('wrong').textContent=wrong;$('left').textContent=pool().length;$('headerProgress').textContent=done.size+' / '+DATA.length}
 function answerAtLatLng(ll){if(!current||answered)return;let nearest=null,dist=Infinity;pool().forEach(d=>{const a=mercY(d.lat),b=mercY(ll.lat),dx=Math.min(Math.abs((d.lon-ll.lon)/360),1-Math.abs((d.lon-ll.lon)/360))*Math.cos(ll.lat*Math.PI/180),dy=Math.abs(a-b);const v=Math.hypot(dx,dy);if(v<dist){dist=v;nearest=d}});if(dist>.035){wrong++;errors.add(current.id);$('feedback').textContent='Klikni blíže k hledané oblasti.';$('feedback').style.color='#bd3946';save();updateStats();return}if(nearest.id===current.id){score++;done.add(current.id);errors.delete(current.id);answered=true;$('feedback').textContent='Správně!';$('feedback').style.color='#327b55';$('next').disabled=false;save()}else{wrong++;errors.add(current.id);$('feedback').textContent='To není správná poloha. Zkus to znovu.';$('feedback').style.color='#bd3946';save()}updateStats()}
 $('learn').onclick=()=>setMode('learn');$('quiz').onclick=()=>setMode('quiz');$('review').onclick=()=>setMode('review');$('next').onclick=nextQuestion;$('skip').onclick=()=>{if(current&&!answered){errors.add(current.id);wrong++;save();updateStats()}nextQuestion()};$('search').oninput=renderCats;
-$('zoomIn').onclick=()=>zoomAt(zoom+1,view().w/2,view().h/2);$('zoomOut').onclick=()=>zoomAt(zoom-1,view().w/2,view().h/2);$('resetView').onclick=()=>animateTo(22,12,1.65);
-let down=null,moved=false,lastPinch=0;
-stage.addEventListener('pointerdown',e=>{if(e.target.classList.contains('map-pin'))return;stage.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===1){down={x:e.clientX,y:e.clientY,cx:centerX,cy:centerY,zoom};moved=false}else if(pointers.size===2){const a=[...pointers.values()];lastPinch=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);down=null}});
-stage.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pointers.size===2){const a=[...pointers.values()],d=Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y);if(lastPinch>0){const v=viewport.getBoundingClientRect();const px=(a[0].x+a[1].x)/2-v.left,py=(a[0].y+a[1].y)/2-v.top;zoomAt(zoom+Math.log2(d/lastPinch),px,py)}lastPinch=d;return}if(down){const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.abs(dx)+Math.abs(dy)>3)moved=true;const ws=worldSize();centerX=((down.cx-dx/ws)%1+1)%1;centerY=clamp(down.cy-dy/ws,0,1);renderMap()}});
-function pointerEnd(e){if(!pointers.has(e.pointerId))return;const wasDrag=moved;pointers.delete(e.pointerId);if(pointers.size<2)lastPinch=0;if(pointers.size===0){if(down&&!wasDrag){const r=viewport.getBoundingClientRect();mapClick(e.clientX-r.left,e.clientY-r.top)}down=null;moved=false}}
-stage.addEventListener('pointerup',pointerEnd);stage.addEventListener('pointercancel',pointerEnd);stage.addEventListener('wheel',e=>{e.preventDefault();const r=viewport.getBoundingClientRect();zoomAt(zoom+(e.deltaY<0?.35:-.35),e.clientX-r.left,e.clientY-r.top)},{passive:false});
+$('zoomIn').onclick=()=>zoomAt(zoom+1,view().w/2,view().h/2);
+$('zoomOut').onclick=()=>zoomAt(zoom-1,view().w/2,view().h/2);
+$('resetView').onclick=()=>animateTo(22,12,1.65);
+let down=null,moved=false,pinch=null;
+stage.addEventListener('pointerdown',e=>{
+ if(e.pointerType==='mouse'&&e.button!==0)return;
+ try{stage.setPointerCapture(e.pointerId)}catch(err){}
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pointers.size===1){down={x:e.clientX,y:e.clientY,cx:centerX,cy:centerY};moved=false;pinch=null}
+ else if(pointers.size===2){
+  const a=[...pointers.values()],mid={x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2};
+  const rect=viewport.getBoundingClientRect(),px=mid.x-rect.left,py=mid.y-rect.top;
+  pinch={distance:Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)),zoom,anchor:worldPointAtScreen(px,py)};
+  down=null;moved=true;
+ }
+});
+stage.addEventListener('pointermove',e=>{
+ if(!pointers.has(e.pointerId))return;
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pointers.size>=2&&pinch){
+  const a=[...pointers.values()],mid={x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2};
+  const distance=Math.max(1,Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y));
+  const rect=viewport.getBoundingClientRect(),px=mid.x-rect.left,py=mid.y-rect.top;
+  const nextZoom=pinch.zoom+Math.log2(distance/pinch.distance);
+  keepWorldPointAtScreen(pinch.anchor,px,py,nextZoom);renderMap();return;
+ }
+ if(pointers.size===1&&down){
+  const dx=e.clientX-down.x,dy=e.clientY-down.y;if(Math.abs(dx)+Math.abs(dy)>3)moved=true;
+  const ws=worldSize();centerX=((down.cx-dx/ws)%1+1)%1;centerY=clamp(down.cy-dy/ws,0,1);renderMap();
+ }
+});
+function pointerEnd(e){
+ if(!pointers.has(e.pointerId))return;
+ pointers.delete(e.pointerId);
+ if(pointers.size===1){const remaining=[...pointers.values()][0];down={x:remaining.x,y:remaining.y,cx:centerX,cy:centerY};pinch=null;moved=true;return}
+ if(pointers.size===0){pinch=null;down=null;moved=false}
+}
+stage.addEventListener('pointerup',pointerEnd);stage.addEventListener('pointercancel',pointerEnd);stage.addEventListener('lostpointercapture',pointerEnd);
+stage.addEventListener('wheel',e=>{e.preventDefault();const r=viewport.getBoundingClientRect();zoomAt(zoom+(e.deltaY<0?.35:-.35),e.clientX-r.left,e.clientY-r.top)},{passive:false});
 window.addEventListener('resize',renderMap);renderCats();updateStats();renderMap();
 </script>
 </body></html>
